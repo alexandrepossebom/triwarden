@@ -218,6 +218,10 @@ final class AppModel {
         didSet {
             sidebarSearchScope = nil
             UserDefaults.standard.set(accountFocus, forKey: "accountFocus")
+            if let id = focusedAccountID, isUnlocked(id), let folder = searchFilters.folder,
+               !FolderScope.containsPath(folder, in: visibleFolders) {
+                searchFilters.folder = nil
+            }
             updateAccountDoor()
         }
     }
@@ -250,6 +254,13 @@ final class AppModel {
         guard let id = focusedAccountID else { return items }
         return items.filter { $0.accountId == id }
     }
+    /// The folders of the account in focus (every open account's when none is), for the sidebar's folder tree.
+    var visibleFolders: [Grouping] {
+        guard let id = focusedAccountID else { return folders }
+        return session(for: id)?.folders ?? []
+    }
+    /// Sorted, unique folder names of the account in focus (every open account's when none is).
+    var visibleFolderNames: [String] { FolderScope.uniqueSortedNames(visibleFolders) }
     /// The organizations of the account in focus (all of them when none is).
     var visibleOrganizations: [Grouping] {
         guard let id = focusedAccountID else { return organizations }
@@ -552,6 +563,9 @@ final class AppModel {
             DispatchQueue.main.async { [weak self] in self?.installPalette() }
         }
         IconStore.shared.makeSession = { [weak self] in self?.makeSession() ?? .shared }
+        AccountStore.onSessionPINChange = { [weak self] in
+            Task { @MainActor [weak self] in self?.pinRevision += 1 }
+        }
         refreshAccounts()
         if !accounts.isEmpty { phase = .locked }
     }
@@ -1706,6 +1720,13 @@ final class AppModel {
             Bench.endAfterCommit(["unlock-password-open", "unlock-touchid-open"])
             return
         }
+        if LockScreenStyle.current == .transparent {
+            // The Transparent lock screen goes at once: no plates, no door.
+            if fromAccountDoor { accountDoor = nil } else { phase = .vault }
+            updateAccountDoor()
+            Bench.endAfterCommit(["unlock-password-open", "unlock-touchid-open"])
+            return
+        }
         withAnimation(.easeOut(duration: Self.gateFade)) { unlockOpening = true }
         Task {
             // The plates carry the door but not the hub's controls: those leave first, so nothing pops off.
@@ -1737,6 +1758,13 @@ final class AppModel {
     var unlockOpening = false
     /// When the door started opening. Shared, so every copy of the door (the gate's two halves) runs the same moment.
     var unlockOpenedAt: Date?
+
+    /// The letters and tint of an account's avatar (Settings › Accounts); nil or empty goes back to automatic.
+    func setBadge(label: String?, color: String?, for accountId: String) {
+        let trimmed = label.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(AccountIdentity.maxLabelLength)) }
+        AccountStore.setBadge(label: trimmed?.isEmpty == false ? trimmed : nil, color: color, accountId)
+        refreshAccounts()
+    }
 
     func setTouchID(_ enabled: Bool, for accountId: String) {
         guard let session = session(for: accountId) else { return }
@@ -2595,6 +2623,7 @@ final class AppModel {
         addingAccount = false
         let tooling = CommandLine.arguments.contains { $0.hasPrefix("--selftest") || $0 == "--snapshot" }
         let closing = animated && phase.id == Phase.vault.id && !accounts.isEmpty && !tooling && Self.gateAnimates
+            && LockScreenStyle.current == .classic // Transparent: the lock screen comes at once
         guard closing else {
             phase = accounts.isEmpty ? .login : .locked
             clearVaultContents()
@@ -2632,7 +2661,9 @@ final class AppModel {
 
     /// The vault door's open/close sequences before and after the gate: opt-in, Settings › Security › Full vault-door
     /// animation (and never with Reduce Motion).
-    static var doorAnimates: Bool { gateAnimates && UserDefaults.standard.bool(forKey: Pref.fullDoorAnimation) }
+    static var doorAnimates: Bool {
+        gateAnimates && LockScreenStyle.showsDoor && UserDefaults.standard.bool(forKey: Pref.fullDoorAnimation)
+    }
 
     /// True while the lock layer closes over the vault (an animated lock).
     var lockClosing = false
