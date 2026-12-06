@@ -61,4 +61,42 @@ public enum BrowserApprovalIdentity {
         }
         return nil
     }
+
+    /// Resolve the grant key and prompt display name for a browser request.
+    ///
+    /// Only our own host binaries (`isOwnBinary == true`) may supply a browser bundle id or walk to a parent browser;
+    /// any other peer is keyed and named by its own OS-verified process name so it cannot spoof or reuse a browser grant.
+    /// When falling back to `parentBundlePath`, the display name is resolved from the outer `.app` bundle (or its bundle
+    /// id) rather than a helper process's localized name.
+    public static func resolve(
+        processName: String,
+        isOwnBinary: Bool,
+        reportedBundleID: String?,
+        parentBundlePath: () -> String?,
+        bundleIDAtPath: (String) -> String?,
+        nameForBundleID: (String) -> String?,
+        bundleNameAtPath: (String) -> String?
+    ) -> (grantKey: String, displayName: String) {
+        guard isOwnBinary else {
+            return (grantKey: "browser:" + processName, displayName: processName)
+        }
+        var id = normalizedBundleID(reportedBundleID)
+        var localized = id.flatMap(nameForBundleID)
+        if (id == nil || localized == nil), let appPath = parentBundlePath() {
+            if id == nil {
+                id = normalizedBundleID(bundleIDAtPath(appPath))
+            }
+            if localized == nil {
+                localized = id.flatMap(nameForBundleID) ?? bundleNameAtPath(appPath)
+            }
+        }
+        return (
+            grantKey: grantKey(bundleID: id, processName: processName),
+            displayName: displayName(
+                localizedName: localized,
+                knownTitle: knownTitle(forBundleID: id),
+                fallback: processName
+            )
+        )
+    }
 }

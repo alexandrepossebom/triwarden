@@ -289,6 +289,7 @@ final class CLIBridge {
                                 provider: $0.signInProvider?.rawValue)
             }, autoShow: autoShow)
         case .fill:
+            guard Self.isOwnBinary(peer) else { return .failure("Unknown client.") }
             guard model.isUnlocked else { return lockedFillOrCopy() }
             guard let item = model.items.first(where: { $0.id == request.query && !$0.isDeleted && !$0.isArchived }) else {
                 return .failure("That login is no longer in your vault.")
@@ -591,33 +592,21 @@ final class CLIBridge {
     /// `tw` already sends the launching browser's bundle id. When that is missing, walk the parent processes of `tw`
     /// to the first app that is not Triwarden itself. Fall back to `tw` only when no browser is found.
     static func browserApprovalIdentity(peer: FramedSocketServer.Peer, bundleID: String?) -> (grantKey: String, displayName: String) {
-        var id = BrowserApprovalIdentity.normalizedBundleID(bundleID)
-        var localized = id.flatMap(runningOrInstalledBrowserName)
-        if id == nil || localized == nil, let node = SSHProcess.node(peer.pid),
-           let found = BrowserApprovalIdentity.parentApp(
-                startPID: node.parent,
-                skipBundlePath: Bundle.main.bundleURL.resolvingSymlinksInPath().path,
-                lookup: SSHProcess.node
-           ) {
-            if id == nil {
-                id = Bundle(url: URL(fileURLWithPath: found.path))?.bundleIdentifier
-            }
-            if localized == nil {
-                if let app = NSRunningApplication(processIdentifier: found.pid),
-                   let name = app.localizedName, !name.isEmpty {
-                    localized = name
-                } else {
-                    localized = bundleDisplayName(at: URL(fileURLWithPath: found.path))
-                }
-            }
-        }
-        return (
-            grantKey: BrowserApprovalIdentity.grantKey(bundleID: id, processName: peer.processName),
-            displayName: BrowserApprovalIdentity.displayName(
-                localizedName: localized,
-                knownTitle: BrowserApprovalIdentity.knownTitle(forBundleID: id),
-                fallback: peer.processName
-            )
+        BrowserApprovalIdentity.resolve(
+            processName: peer.processName,
+            isOwnBinary: Self.isOwnBinary(peer),
+            reportedBundleID: bundleID,
+            parentBundlePath: {
+                guard let node = SSHProcess.node(peer.pid) else { return nil }
+                return BrowserApprovalIdentity.parentApp(
+                    startPID: node.parent,
+                    skipBundlePath: Bundle.main.bundleURL.resolvingSymlinksInPath().path,
+                    lookup: SSHProcess.node
+                )?.path
+            },
+            bundleIDAtPath: { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier },
+            nameForBundleID: runningOrInstalledBrowserName,
+            bundleNameAtPath: { bundleDisplayName(at: URL(fileURLWithPath: $0)) }
         )
     }
 

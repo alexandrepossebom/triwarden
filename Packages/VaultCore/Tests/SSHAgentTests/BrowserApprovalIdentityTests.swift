@@ -79,4 +79,59 @@ struct BrowserApprovalIdentityTests {
         ]
         #expect(BrowserApprovalIdentity.parentApp(startPID: 5, skipBundlePath: nil) { nodes[$0] } == nil)
     }
+
+    @Test func resolveIgnoresSpoofedBundleIDFromUntrustedPeer() {
+        var walkedParent = false
+        var lookedUpName = false
+        let identity = BrowserApprovalIdentity.resolve(
+            processName: "evil",
+            isOwnBinary: false,
+            reportedBundleID: "com.google.Chrome",
+            parentBundlePath: { walkedParent = true; return "/Applications/Google Chrome.app" },
+            bundleIDAtPath: { _ in "com.google.Chrome" },
+            nameForBundleID: { _ in lookedUpName = true; return "Google Chrome" },
+            bundleNameAtPath: { _ in "Google Chrome" }
+        )
+        #expect(identity.grantKey == "browser:evil")
+        #expect(identity.displayName == "evil")
+        #expect(!walkedParent)
+        #expect(!lookedUpName)
+    }
+
+    @Test func resolveUsesOuterBundleNameOnParentFallback() {
+        let chrome = "/Applications/Google Chrome.app"
+        let helper = "\(chrome)/Contents/Frameworks/Google Chrome Framework.framework/Versions/141.0.7390.123/Helpers/Google Chrome Helper.app"
+        let nodes: [Int32: ProcessNode] = [
+            11: ProcessNode(pid: 11, parent: 10, path: "\(helper)/Contents/MacOS/Google Chrome Helper"),
+            10: ProcessNode(pid: 10, parent: 1, path: "\(chrome)/Contents/MacOS/Google Chrome"),
+        ]
+        let identity = BrowserApprovalIdentity.resolve(
+            processName: "tw",
+            isOwnBinary: true,
+            reportedBundleID: nil,
+            parentBundlePath: {
+                BrowserApprovalIdentity.parentApp(startPID: 11, skipBundlePath: "/Applications/Triwarden.app") { nodes[$0] }?.path
+            },
+            bundleIDAtPath: { $0 == chrome ? "com.google.Chrome" : nil },
+            nameForBundleID: { _ in nil },
+            bundleNameAtPath: { $0 == chrome ? "Google Chrome" : "Google Chrome Helper" }
+        )
+        #expect(identity.grantKey == "browser:com.google.Chrome")
+        #expect(identity.displayName == "Google Chrome")
+    }
+
+    @Test func resolveUsesRunningNameForDiscoveredParentBundleID() {
+        let brave = "/Applications/Brave Browser.app"
+        let identity = BrowserApprovalIdentity.resolve(
+            processName: "tw",
+            isOwnBinary: true,
+            reportedBundleID: nil,
+            parentBundlePath: { brave },
+            bundleIDAtPath: { $0 == brave ? "com.brave.Browser" : nil },
+            nameForBundleID: { $0 == "com.brave.Browser" ? "Brave Browser" : nil },
+            bundleNameAtPath: { _ in "Brave" }
+        )
+        #expect(identity.grantKey == "browser:com.brave.Browser")
+        #expect(identity.displayName == "Brave Browser")
+    }
 }
