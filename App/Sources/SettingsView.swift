@@ -1056,6 +1056,94 @@ private struct DeveloperSettings: View {
 
 // MARK: Accounts
 
+/// How the account shows itself when several are open: the letters in its avatar and their tint. Empty letters and
+/// "Automatic" keep what Triwarden picks (unique letters from the email, a tint by the account's place in the list).
+private struct AccountBadgeSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    let accountId: String
+    @State private var letters = ""
+    @FocusState private var lettersFocused: Bool
+
+    private var account: SavedAccount? { model.accounts.first { $0.id == accountId } }
+
+    private static var isComposingIME: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
+    }
+
+    var body: some View {
+        if let account {
+            Section {
+                LabeledContent {
+                    TextField("Letters", text: $letters,
+                              prompt: Text(verbatim: AccountIdentity.automaticInitials(account, among: model.accounts)))
+                        .labelsHidden()
+                        .multilineTextAlignment(.center)
+                        .frame(width: 64)
+                        .focused($lettersFocused)
+                        .onChange(of: letters) { _, new in
+                            // Don't clip while an IME is composing (e.g. Pinyin/Romaji > 3 letters for 1–3 CJK characters).
+                            guard !Self.isComposingIME else { return }
+                            let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let clipped = String(trimmed.prefix(AccountIdentity.maxLabelLength))
+                            if new.count > AccountIdentity.maxLabelLength {
+                                letters = clipped
+                                return
+                            }
+                            if clipped != (account.badgeLabel ?? "") {
+                                model.setBadge(label: clipped, color: account.badgeColor, for: accountId)
+                            }
+                        }
+                        .onChange(of: lettersFocused) { _, focused in
+                            if !focused { letters = account.badgeLabel ?? "" }
+                        }
+                        .onSubmit {
+                            letters = account.badgeLabel ?? ""
+                        }
+                } label: {
+                    Text("Badge letters")
+                    Text("Up to three characters, shown when several accounts are open. Leave empty for automatic.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                LabeledContent("Badge color") {
+                    HStack(spacing: 4) {
+                        swatch(nil, color: AccountIdentity.automaticTint(account, among: model.accounts),
+                               name: String(localized: "Automatic"), selected: account.badgeColor == nil, account: account)
+                        ForEach(AccountIdentity.colors, id: \.key) { choice in
+                            swatch(choice.key, color: choice.color, name: String(localized: choice.name),
+                                   selected: account.badgeColor == choice.key, account: account)
+                        }
+                    }
+                }
+            }
+            .task(id: accountId) { letters = account.badgeLabel ?? "" }
+        }
+    }
+
+    private func swatch(_ key: String?, color: Color, name: String, selected: Bool, account: SavedAccount) -> some View {
+        Button {
+            model.setBadge(label: account.badgeLabel, color: key, for: accountId)
+        } label: {
+            Circle()
+                .fill(color.opacity(scheme == .dark ? 0.5 : 0.4))
+                .overlay(Circle().strokeBorder(color, lineWidth: 1))
+                .overlay {
+                    if key == nil {
+                        Image(systemName: "wand.and.stars").font(.system(size: 9, weight: .semibold)).foregroundStyle(.primary.opacity(0.8))
+                    }
+                }
+                .frame(width: 18, height: 18)
+                .padding(2)
+                .overlay(Circle().strokeBorder(selected ? Color.primary.opacity(0.7) : .clear, lineWidth: 1.5))
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: name))
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 /// Everything about one account on one page: who and where; Touch ID and sync on this Mac; and, while it's
 /// unlocked, its security (two-step login, master password, fingerprint, devices), emergency access and sites that
 /// share sign-ins; then
@@ -1087,6 +1175,8 @@ private struct AccountSettingsPage: View {
                 }
                 .padding(.vertical, 6)
             }
+
+            AccountBadgeSection(accountId: account.id)
 
             Section {
                 Toggle(isOn: Binding(get: { model.isTouchIDEnabled(account.id) }, set: { model.setTouchID($0, for: account.id) })) {
